@@ -23,3 +23,5 @@ user-data/
 .DS_Store
 .idea/
 .vscode/
+
+artifacts/
