@@ -1,0 +1,25 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx
+
+# Dependencies and generated builds
+node_modules/
+dist/
+build/
+target/
+coverage/
+*.log
+
+# Local browser state
+profiles/
+user-data/
+.crashpad/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
