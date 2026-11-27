@@ -37,8 +37,8 @@ The smoke test needs a graphical desktop and writes ignored screenshots to
   storage and cache. Closing the app discards the temporary profile.
 - Website renderers are sandboxed, context-isolated, and have no Node integration
   or access to the browser's privileged preload bridge.
-- Camera, microphone, location, notifications, device permissions, pop-ups, and
-  downloads are blocked in this prototype. Permission exceptions are not yet
+- Camera, microphone, location, notifications, device permissions, and pop-ups
+  are blocked in this prototype. Permission exceptions are not yet
   available; some websites will therefore have limited functionality.
 - Top-level browsing allows only HTTP/HTTPS. Embedded credentials and custom
   protocols cannot be launched from the address bar.
@@ -108,3 +108,16 @@ The top-right Sun/Moon button switches between Deep Ocean dark and light themes.
 Only the theme preference is persisted in `nemo-settings.json` under Electron's
 user-data directory; website sessions remain temporary. Websites may follow the
 selected color scheme if they support the system color preference.
+
+
+## Downloads
+
+The toolbar download button opens a side panel. Downloads use the native Save
+dialog to choose a location, then show progress and completion state. You can
+cancel a running download, open a completed file, or reveal it in its folder.
+Nothing opens automatically. Download file paths stay in the main process;
+UI actions use generated download IDs, not client-supplied paths.
+
+Download history is held in memory for the current window only. New session
+cancels running downloads and clears the list; saved files remain on disk.
+Closing the window cancels active downloads too.

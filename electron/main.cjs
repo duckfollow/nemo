@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, nativeTheme, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
@@ -6,21 +6,28 @@ const { webURL, addressURL, privatePartition } = require('./policy.cjs');
 const { readTheme, saveTheme, validTheme } = require('./settings.cjs');
 let theme = 'dark';
 const CHROME_HEIGHT = 102;
+const { createDownloads } = require('./downloads.cjs');
+let downloadPanel = false, downloadPanelWidth = 0;
+function setDownloadsPanel(open) {
+  downloadPanel = open;
+  publish();
+}
+const downloads = createDownloads({ publish, revealPanel: () => setDownloadsPanel(true), downloadsPath: () => app.getPath('downloads'), shell });
 const chromeURL = pathToFileURL(path.join(__dirname, '../dist/index.html')).href;
 let win, tabs = [], activeId, browsingSession, clearing = false, message = '';
 function active() { return tabs.find(tab => tab.id === activeId); }
 function snapshot() {
   return { tabs: tabs.map(({ id, title, url, loading, error, view }) => ({ id, title, url, loading, error,
     back: view?.webContents.navigationHistory.canGoBack() ?? false,
-    forward: view?.webContents.navigationHistory.canGoForward() ?? false })), activeId, clearing, message, theme };
+    forward: view?.webContents.navigationHistory.canGoForward() ?? false })), activeId, clearing, message, theme, downloads: downloads.list(), downloadPanel };
 }
 function publish() { if (win && !win.isDestroyed()) win.webContents.send('nemo:state', snapshot()); }
 function bounds() {
   if (!win || win.isDestroyed()) return;
   const [width, height] = win.getContentSize();
-  const size = { x: 0, y: CHROME_HEIGHT, width, height: Math.max(0, height - CHROME_HEIGHT - 28) };
-  for (const tab of tabs) if (tab.view && (tab.width !== width || tab.height !== size.height)) {
-    tab.view.setBounds(size); tab.width = width; tab.height = size.height;
+  const size = { x: 0, y: CHROME_HEIGHT, width: width - downloadPanelWidth, height: Math.max(0, height - CHROME_HEIGHT - 28) };
+  for (const tab of tabs) if (tab.view && tab.id === activeId && (tab.width !== size.width || tab.height !== size.height)) {
+    tab.view.setBounds(size); tab.width = size.width; tab.height = size.height;
   }
   // Reveal the next surface before hiding the old one, avoiding an empty frame.
   const next = active();
@@ -35,7 +42,7 @@ function makeSession() {
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
   ses.setDisplayMediaRequestHandler((_request, callback) => callback({}));
-  ses.on('will-download', event => { event.preventDefault(); message = 'Downloads are disabled in this prototype.'; publish(); });
+  downloads.attach(ses);
   return ses;
 }
 function shortcut(input) {
@@ -100,6 +107,7 @@ async function clearSession() {
   if (clearing) return;
   clearing = true; publish();
   const oldSession = browsingSession;
+  downloads.clear();
   for (const tab of tabs) if (tab.view) { win.contentView.removeChildView(tab.view); tab.view.webContents.close(); }
   tabs = []; browsingSession = makeSession(); newTab();
   try {
@@ -119,7 +127,16 @@ ipcMain.handle('nemo:command', async (event, payload) => {
   if (clearing) return;
   const { action, value } = payload;
   try {
-    if (action === 'theme') {
+    if (action === 'downloadWidth') {
+      const width = Number(value);
+      if (!Number.isFinite(width) || width < 0 || width > 340) return;
+      downloadPanelWidth = Math.round(width); bounds();
+    }
+    else if (action === 'downloads') setDownloadsPanel(value === 'open');
+    else if (['downloadCancel', 'downloadOpen', 'downloadReveal'].includes(action) && typeof value === 'string') {
+      await downloads.action({ downloadCancel: 'cancel', downloadOpen: 'open', downloadReveal: 'reveal' }[action], value);
+    }
+    else if (action === 'theme') {
       if (!validTheme(value)) throw new Error('Unsupported theme');
       saveTheme(path.join(app.getPath('userData'), 'nemo-settings.json'), value);
       theme = value; nativeTheme.themeSource = value;
@@ -138,7 +155,7 @@ ipcMain.handle('nemo:command', async (event, payload) => {
   } catch (error) { message = error.message; publish(); }
 });
 function createWindow() {
-  browsingSession = makeSession(); tabs = [];
+  downloadPanel = false; downloadPanelWidth = 0; browsingSession = makeSession(); tabs = [];
   win = new BrowserWindow({ width: 1280, height: 850, minWidth: 760, minHeight: 520, backgroundColor: theme === 'light' ? '#edf3f8' : '#0b1725',
     trafficLightPosition: { x: 14, y: 20 }, title: 'Nemo', icon: path.join(__dirname, '../public/brand/nemo-icon.png'), titleBarStyle: 'hiddenInset', webPreferences: { preload: path.join(__dirname, 'preload.cjs'),
       partition: privatePartition(), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
@@ -148,6 +165,7 @@ function createWindow() {
   win.on('resize', bounds);
   win.on('closed', () => {
     const oldSession = browsingSession;
+    downloads.clear();
     for (const tab of tabs) tab.view?.webContents.close();
     tabs = []; win = null;
     void oldSession.closeAllConnections().then(() => oldSession.clearStorageData()).then(() => oldSession.clearCache()).catch(() => {});
